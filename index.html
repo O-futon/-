@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d1117" />
+  <link rel="manifest" href="manifest.json" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PLOTTER" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <title>PLOTTER</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #root { height: 100%; background: #0d1117; }
+    body {
+      overscroll-behavior: none;
+      -webkit-text-size-adjust: 100%;
+      touch-action: manipulation;
+      font-family: 'DM Sans', sans-serif;
+    }
+    ::-webkit-scrollbar { width: 3px; height: 3px; }
+    ::-webkit-scrollbar-thumb { background: #263047; border-radius: 2px; }
+    textarea, input { outline: none; -webkit-appearance: none; font-family: inherit; }
+    button { -webkit-tap-highlight-color: transparent; cursor: pointer; font-family: inherit; border: none; }
+    @keyframes spin  { from{transform:rotate(0deg)} to{transform:rotate(360deg)} }
+    @keyframes pulse { 0%,80%,100%{opacity:.15;transform:scale(.7)} 40%{opacity:1;transform:scale(1)} }
+    @keyframes slideUp { from{transform:translateY(100%)} to{transform:translateY(0)} }
+    .slide-up { animation: slideUp 0.22s ease-out; }
+  </style>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Syne:wght@700;800&family=DM+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+  <!-- UMD builds: work on file:// and any protocol -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.23.5/babel.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useRef, useEffect, useCallback } = React;
+
+// ── Tokens ────────────────────────────────────────────────────────────────────
+const T = {
+  bg0:'#0d1117', bg1:'#13192a', bg2:'#1a2236', bg3:'#212d42',
+  line:'#263047', line2:'#1c2840',
+  t0:'#e2e8f4', t1:'#94a3b8', t2:'#4a5a72',
+  amber:'#f59e0b',
+};
+
+const COLS = [
+  { id:'character', label:'人物',   color:'#60a5fa' },
+  { id:'event',     label:'出来事', color:'#34d399' },
+  { id:'setting',   label:'舞台',   color:'#a78bfa' },
+  { id:'theme',     label:'テーマ', color:'#fb923c' },
+  { id:'note',      label:'メモ',   color:'#94a3b8' },
+];
+
+const CHAR_CATS = [
+  { id:'appearance',   label:'外見',   color:'#a78bfa' },
+  { id:'personality',  label:'性格',   color:'#34d399' },
+  { id:'motivation',   label:'動機',   color:'#f59e0b' },
+  { id:'background',   label:'過去',   color:'#fb923c' },
+  { id:'relationship', label:'関係',   color:'#60a5fa' },
+  { id:'other',        label:'その他', color:'#94a3b8' },
+];
+
+const REL_TYPES = [
+  { id:'friend', label:'友人',     color:'#34d399' },
+  { id:'love',   label:'恋愛',     color:'#f472b6' },
+  { id:'rival',  label:'ライバル', color:'#fb923c' },
+  { id:'enemy',  label:'敵対',     color:'#f87171' },
+  { id:'family', label:'家族',     color:'#60a5fa' },
+  { id:'mentor', label:'師弟',     color:'#a78bfa' },
+  { id:'other',  label:'その他',   color:'#94a3b8' },
+];
+
+const INIT_CARDS = [
+  {
+    id:1, colId:'character', text:'アキラ', detail:'主人公 / 記憶喪失の青年', image:null, inDiagram:true,
+    subCards:[
+      {id:101,catId:'appearance', text:'白髪、右目に眼帯。長身痩躯',detail:''},
+      {id:102,catId:'personality',text:'寡黙で内省的。極限状態で激情する',detail:''},
+      {id:103,catId:'motivation', text:'失った記憶と本名を取り戻す',detail:''},
+    ]
+  },
+  {id:2,colId:'event',  text:'嵐の夜、封蝋の手紙が届く',detail:'差出人不明',subCards:[],image:null,inDiagram:false},
+  {id:3,colId:'setting',text:'霧の港町',detail:'近代ヨーロッパ風',subCards:[],image:null,inDiagram:false},
+  {id:4,colId:'theme',  text:'記憶とアイデンティティ',detail:'',subCards:[],image:null,inDiagram:false},
+];
+
+let _id=200, _sid=500, _eid=1000;
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+const mbtn = (color, fill=false) => ({
+  background: fill ? color : 'transparent',
+  border: `1px solid ${fill ? color : T.line}`,
+  color: fill ? '#0d1117' : color,
+  borderRadius: 8, padding: '9px 18px', fontSize: 14, fontWeight: 600,
+});
+const ibtn = {
+  background:T.bg2, border:`1px solid ${T.line}`, color:T.t2,
+  borderRadius:6, padding:'7px 11px', fontSize:14,
+  minWidth:38, minHeight:38, display:'flex', alignItems:'center', justifyContent:'center',
+};
+
+function parseAI(text) {
+  const m = text.match(/<<CARDS>>([\s\S]*?)<\/CARDS>>/);
+  if (!m) return { clean: text, cards: [] };
+  let cards = [];
+  try { cards = JSON.parse(m[1].trim()); } catch {}
+  return { clean: text.replace(/<<CARDS>>[\s\S]*?<\/CARDS>>/g,'').trim(), cards };
+}
+function ctxSummary(cards, title) {
+  const g = id => cards.filter(c=>c.colId===id).map(c=>c.text).join('、');
+  return `[物語:"${title}"] 人物:${g('character')} 出来事:${g('event')} 舞台:${g('setting')}`;
+}
+function imgPrompt(card) {
+  const app=(card.subCards||[]).filter(s=>s.catId==='appearance').map(s=>s.text).join(', ');
+  return `anime portrait, ${card.text}, ${app}, ${card.detail}, dark fantasy, cinematic, no text`;
+}
+
+// ── SubCard ───────────────────────────────────────────────────────────────────
+function SubCard({ sub, cat, onDelete, onSave }) {
+  const [ed, setEd] = useState(false);
+  const [text, setText] = useState(sub.text);
+  const [det, setDet] = useState(sub.detail);
+  return (
+    <div style={{marginBottom:6}}>
+      <div style={{background:T.bg0,border:`1px solid ${cat.color}20`,borderLeft:`2px solid ${cat.color}55`,borderRadius:6,padding:'10px 12px'}}>
+        {ed ? (
+          <>
+            <textarea value={text} onChange={e=>setText(e.target.value)} rows={3}
+              style={{width:'100%',background:'transparent',border:'none',borderBottom:`1px solid ${cat.color}44`,color:T.t0,fontSize:14,resize:'none'}} />
+            <textarea value={det} onChange={e=>setDet(e.target.value)} placeholder="補足（任意）" rows={2}
+              style={{width:'100%',background:'transparent',border:'none',color:T.t2,fontSize:13,resize:'none',marginTop:6}} />
+            <div style={{display:'flex',gap:8,marginTop:10,justifyContent:'flex-end'}}>
+              <button onClick={()=>{setEd(false);setText(sub.text);setDet(sub.detail);}} style={mbtn(T.t2)}>取消</button>
+              <button onClick={()=>{onSave(sub.id,text,det);setEd(false);}} style={mbtn(cat.color)}>保存</button>
+            </div>
+          </>
+        ) : (
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:8}}>
+            <div style={{flex:1}}>
+              <div style={{fontSize:14,color:T.t0,lineHeight:1.6}}>{text}</div>
+              {det && <div style={{fontSize:12,color:T.t2,marginTop:4}}>{det}</div>}
+            </div>
+            <div style={{display:'flex',gap:4}}>
+              <button onClick={()=>setEd(true)} style={ibtn}>✎</button>
+              <button onClick={()=>onDelete(sub.id)} style={ibtn}>✕</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ── CharacterCard ─────────────────────────────────────────────────────────────
+function CharacterCard({ card, col, onDelete, onSave, onAddSub, onSaveSub, onDeleteSub, onSetImage, onToggleDiagram }) {
+  const [open, setOpen] = useState(false);
+  const [edMain, setEdMain] = useState(false);
+  const [eText, setEText] = useState(card.text);
+  const [eDet, setEDet] = useState(card.detail);
+  const [activeCat, setActiveCat] = useState('personality');
+  const [adding, setAdding] = useState(false);
+  const [nText, setNText] = useState('');
+  const [nDet, setNDet] = useState('');
+  const [genImg, setGenImg] = useState(false);
+  const cat = CHAR_CATS.find(c=>c.id===activeCat);
+  const filtered = (card.subCards||[]).filter(s=>s.catId===activeCat);
+
+  const doGenImg = () => {
+    setGenImg(true);
+    onSetImage(card.id, `https://image.pollinations.ai/prompt/${encodeURIComponent(imgPrompt(card))}?width=400&height=480&nologo=true&seed=${card.id}`);
+    setTimeout(()=>setGenImg(false), 5000);
+  };
+  const submitSub = () => {
+    if (!nText.trim()) return;
+    onAddSub(card.id, activeCat, nText.trim(), nDet.trim());
+    setNText(''); setNDet(''); setAdding(false);
+  };
+
+  return (
+    <div style={{background:T.bg1,border:`1px solid ${T.line}`,borderRadius:12,marginBottom:10,overflow:'hidden'}}>
+      {card.image && (
+        <div style={{position:'relative'}}>
+          <img src={card.image} alt="" style={{width:'100%',height:160,objectFit:'cover',objectPosition:'top',display:'block'}} />
+          <div style={{position:'absolute',inset:0,background:'linear-gradient(to bottom,transparent 50%,#13192a 100%)'}} />
+          <button onClick={()=>onSetImage(card.id,null)}
+            style={{position:'absolute',top:8,right:8,background:'rgba(13,17,23,.85)',border:`1px solid ${T.line}`,color:T.t1,borderRadius:6,padding:'6px 10px',fontSize:13}}>✕</button>
+        </div>
+      )}
+      <div style={{padding:'14px 14px 0'}}>
+        {edMain ? (
+          <div>
+            <input value={eText} onChange={e=>setEText(e.target.value)} autoFocus
+              style={{width:'100%',background:'transparent',border:'none',borderBottom:`1px solid ${col.color}`,color:T.t0,fontFamily:"'Syne',sans-serif",fontSize:17,fontWeight:700,padding:'2px 0',marginBottom:8}} />
+            <input value={eDet} onChange={e=>setEDet(e.target.value)} placeholder="役割・補足"
+              style={{width:'100%',background:'transparent',border:'none',borderBottom:`1px solid ${T.line}`,color:T.t1,fontSize:14,padding:'2px 0'}} />
+            <div style={{display:'flex',gap:8,marginTop:14,justifyContent:'flex-end',paddingBottom:14}}>
+              <button onClick={()=>{setEdMain(false);setEText(card.text);setEDet(card.detail);}} style={mbtn(T.t2)}>取消</button>
+              <button onClick={()=>{onSave(card.id,eText,eDet);setEdMain(false);}} style={mbtn(T.amber,true)}>保存</button>
+            </div>
+          </div>
+        ) : (
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:8,paddingBottom:12}}>
+            <div style={{flex:1}}>
+              <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:4}}>
+                <div style={{width:8,height:8,borderRadius:'50%',background:col.color,flexShrink:0}} />
+                <div style={{fontFamily:"'Syne',sans-serif",fontSize:17,fontWeight:700,color:T.t0}}>{card.text}</div>
+              </div>
+              {card.detail && <div style={{fontSize:13,color:T.t2,paddingLeft:16}}>{card.detail}</div>}
+            </div>
+            <div style={{display:'flex',gap:4}}>
+              <button onClick={()=>setEdMain(true)} style={ibtn}>✎</button>
+              <button onClick={()=>onDelete(card.id)} style={ibtn}>✕</button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {!edMain && (
+        <div style={{padding:'0 12px 12px',display:'flex',gap:6,flexWrap:'wrap'}}>
+          <button onClick={doGenImg} disabled={genImg}
+            style={{...mbtn(T.t1),flex:1,minWidth:140,display:'flex',alignItems:'center',justifyContent:'center',gap:6,padding:'9px 12px'}}>
+            {genImg
+              ? <><span style={{animation:'spin 1s linear infinite',display:'inline-block'}}>◌</span> 生成中</>
+              : <>🎨 {card.image?'更新':'イメージ生成'}</>}
+          </button>
+          <button onClick={()=>onToggleDiagram(card.id)}
+            style={{...mbtn(card.inDiagram?'#34d399':T.t1, card.inDiagram),flex:1,minWidth:120,padding:'9px 12px',display:'flex',alignItems:'center',justifyContent:'center',gap:6}}>
+            {card.inDiagram ? '◉ 相関図あり' : '◎ 相関図に追加'}
+          </button>
+          <button onClick={()=>setOpen(v=>!v)}
+            style={{...mbtn(open?col.color:T.t1),width:'100%',padding:'9px 12px',display:'flex',alignItems:'center',justifyContent:'center',gap:6}}>
+            設定
+            {(card.subCards||[]).length>0 && <span style={{background:col.color+'25',color:col.color,borderRadius:8,padding:'1px 7px',fontSize:12}}>{card.subCards.length}</span>}
+            <span style={{fontSize:10,transform:open?'rotate(180deg)':'none',transition:'transform .2s',display:'inline-block'}}>▼</span>
+          </button>
+        </div>
+      )}
+
+      {open && !edMain && (
+        <div style={{background:T.bg0,borderTop:`1px solid ${T.line2}`,padding:12}}>
+          <div style={{display:'flex',gap:6,overflowX:'auto',marginBottom:12,paddingBottom:4}}>
+            {CHAR_CATS.map(c => {
+              const n=(card.subCards||[]).filter(s=>s.catId===c.id).length;
+              const active=activeCat===c.id;
+              return (
+                <button key={c.id} onClick={()=>{setActiveCat(c.id);setAdding(false);}}
+                  style={{background:active?c.color+'20':'transparent',border:`1px solid ${active?c.color+'55':T.line2}`,color:active?c.color:T.t2,borderRadius:20,padding:'5px 12px',fontSize:12,fontWeight:active?600:400,whiteSpace:'nowrap',flexShrink:0,display:'flex',gap:4,alignItems:'center'}}>
+                  {c.label}{n>0 && <span style={{fontSize:10,opacity:.7}}>{n}</span>}
+                </button>
+              );
+            })}
+          </div>
+          {filtered.length===0 && !adding && <div style={{fontSize:13,color:T.t2,textAlign:'center',padding:'12px 0'}}>まだ設定がありません</div>}
+          {filtered.map(sub=>
+            <SubCard key={sub.id} sub={sub} cat={cat}
+              onDelete={id=>onDeleteSub(card.id,id)}
+              onSave={(id,t,d)=>onSaveSub(card.id,id,t,d)} />
+          )}
+          {adding ? (
+            <div style={{background:T.bg1,border:`1px solid ${cat.color}33`,borderLeft:`2px solid ${cat.color}`,borderRadius:8,padding:12}}>
+              <textarea value={nText} onChange={e=>setNText(e.target.value)} autoFocus placeholder={`${cat.label}を入力…`} rows={3}
+                style={{width:'100%',background:'transparent',border:'none',borderBottom:`1px solid ${cat.color}33`,color:T.t0,fontSize:14,resize:'none'}} />
+              <textarea value={nDet} onChange={e=>setNDet(e.target.value)} placeholder="補足（任意）" rows={2}
+                style={{width:'100%',background:'transparent',border:'none',color:T.t2,fontSize:13,resize:'none',marginTop:8}} />
+              <div style={{display:'flex',gap:8,marginTop:12,justifyContent:'flex-end'}}>
+                <button onClick={()=>{setAdding(false);setNText('');setNDet('');}} style={mbtn(T.t2)}>取消</button>
+                <button onClick={submitSub} style={mbtn(cat.color)}>追加</button>
+              </div>
+            </div>
+          ) : (
+            <button onClick={()=>setAdding(true)}
+              style={{width:'100%',background:'transparent',border:`1px dashed ${cat.color}30`,color:cat.color+'70',borderRadius:8,padding:10,fontSize:13,marginTop:4}}>
+              + {cat.label}を追加
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── GenericCard ───────────────────────────────────────────────────────────────
+function GenericCard({ card, col, onDelete, onSave }) {
+  const [ed, setEd] = useState(false);
+  const [text, setText] = useState(card.text);
+  const [det, setDet] = useState(card.detail);
+  return (
+    <div style={{background:T.bg1,border:`1px solid ${T.line}`,borderRadius:12,padding:14,marginBottom:10}}>
+      {ed ? (
+        <>
+          <input value={text} onChange={e=>setText(e.target.value)} autoFocus
+            style={{width:'100%',background:'transparent',border:'none',borderBottom:`1px solid ${col.color}55`,color:T.t0,fontFamily:"'Syne',sans-serif",fontSize:16,fontWeight:700,padding:'2px 0',marginBottom:8}} />
+          <textarea value={det} onChange={e=>setDet(e.target.value)} placeholder="補足（任意）" rows={2}
+            style={{width:'100%',background:'transparent',border:'none',borderBottom:`1px solid ${T.line}`,color:T.t1,fontSize:14,resize:'none',padding:'2px 0'}} />
+          <div style={{display:'flex',gap:8,marginTop:12,justifyContent:'flex-end'}}>
+            <button onClick={()=>{setEd(false);setText(card.text);setDet(card.detail);}} style={mbtn(T.t2)}>取消</button>
+            <button onClick={()=>{onSave(card.id,text,det);setEd(false);}} style={mbtn(T.amber,true)}>保存</button>
+          </div>
+        </>
+      ) : (
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:8}}>
+          <div style={{flex:1}}>
+            {card._suggested && <div style={{fontSize:10,color:'#34d399',fontWeight:700,letterSpacing:1,textTransform:'uppercase',marginBottom:5}}>AI提案</div>}
+            <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:card.detail?4:0}}>
+              <div style={{width:8,height:8,borderRadius:'50%',background:col.color,flexShrink:0}} />
+              <div style={{fontFamily:"'Syne',sans-serif",fontSize:15,fontWeight:700,color:T.t0,lineHeight:1.4}}>{card.text}</div>
+            </div>
+            {card.detail && <div style={{fontSize:13,color:T.t2,paddingLeft:16,marginTop:2}}>{card.detail}</div>}
+          </div>
+          <div style={{display:'flex',gap:4}}>
+            <button onClick={()=>setEd(true)} style={ibtn}>✎</button>
+            <button onClick={()=>onDelete(card.id)} style={ibtn}>✕</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Board Page ────────────────────────────────────────────────────────────────
+function BoardPage({ cards, setCards, onAddSub, onSaveSub, onDeleteSub, onSetImage, onToggleDiagram }) {
+  const [activeCol, setActiveCol] = useState('character');
+  const [adding, setAdding] = useState(false);
+  const [nText, setNText] = useState('');
+  const [nDet, setNDet] = useState('');
+
+  const col = COLS.find(c=>c.id===activeCol);
+  const colCards = cards.filter(c=>c.colId===activeCol);
+  const deleteCard = id => setCards(p=>p.filter(c=>c.id!==id));
+  const saveCard = (id,t,d) => setCards(p=>p.map(c=>c.id===id?{...c,text:t,detail:d}:c));
+  const addCard = () => {
+    if (!nText.trim()) return;
+    setCards(p=>[...p,{id:_id++,colId:activeCol,text:nText.trim(),detail:nDet.trim(),subCards:[],image:null,inDiagram:false}]);
+    setNText(''); setNDet(''); setAdding(false);
+  };
+
+  return (
+    <div style={{flex:1,display:'flex',flexDirection:'column',overflow:'hidden'}}>
+      {/* Column tabs */}
+      <div style={{display:'flex',overflowX:'auto',borderBottom:`1px solid ${T.line}`,background:T.bg1,flexShrink:0}}>
+        {COLS.map(c => {
+          const cnt = cards.filter(x=>x.colId===c.id).length;
+          const active = activeCol===c.id;
+          return (
+            <button key={c.id} onClick={()=>{setActiveCol(c.id);setAdding(false);}}
+              style={{flex:'0 0 auto',background:'transparent',borderBottom:`2px solid ${active?c.color:'transparent'}`,color:active?c.color:T.t2,padding:'12px 16px',fontSize:13,fontWeight:active?700:400,whiteSpace:'nowrap',display:'flex',alignItems:'center',gap:6,transition:'all .15s'}}>
+              {c.label}
+              <span style={{background:active?c.color+'25':T.bg3,color:active?c.color:T.t2,borderRadius:8,fontSize:11,padding:'1px 6px'}}>{cnt}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Cards list */}
+      <div style={{flex:1,overflowY:'auto',padding:'12px 12px 100px'}}>
+        {colCards.map(card => {
+          const shared = { card, col, onDelete:deleteCard, onSave:saveCard };
+          return activeCol==='character'
+            ? <CharacterCard key={card.id} {...shared} onAddSub={onAddSub} onSaveSub={onSaveSub} onDeleteSub={onDeleteSub} onSetImage={onSetImage} onToggleDiagram={onToggleDiagram} />
+            : <GenericCard key={card.id} {...shared} />;
+        })}
+        {colCards.length===0 && !adding && (
+          <div style={{textAlign:'center',padding:'60px 20px',color:T.t2}}>
+            <div style={{fontSize:32,marginBottom:12,opacity:.3}}>○</div>
+            <div style={{fontSize:15}}>まだカードがありません</div>
+          </div>
+        )}
+        {adding && (
+          <div style={{background:T.bg1,border:`1px solid ${col.color}44`,borderRadius:12,padding:16,marginBottom:10}}>
+            <input value={nText} onChange={e=>setNText(e.target.value)} autoFocus
+              placeholder={activeCol==='character'?'名前と役割…':'アイデアを入力…'}
+              onKeyDown={e=>{if(e.key==='Enter')addCard();if(e.key==='Escape')setAdding(false);}}
+              style={{width:'100%',background:'transparent',border:'none',borderBottom:`1px solid ${col.color}55`,color:T.t0,fontFamily:"'Syne',sans-serif",fontSize:16,fontWeight:700,padding:'4px 0',marginBottom:10}} />
+            <textarea value={nDet} onChange={e=>setNDet(e.target.value)} placeholder="補足（任意）" rows={2}
+              style={{width:'100%',background:'transparent',border:'none',borderBottom:`1px solid ${T.line}`,color:T.t1,fontSize:14,resize:'none',padding:'2px 0'}} />
+            <div style={{display:'flex',gap:8,marginTop:14,justifyContent:'flex-end'}}>
+              <button onClick={()=>{setAdding(false);setNText('');setNDet('');}} style={mbtn(T.t2)}>取消</button>
+              <button onClick={addCard} style={mbtn(T.amber,true)}>追加</button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* FAB */}
+      {!adding && (
+        <button onClick={()=>setAdding(true)}
+          style={{position:'fixed',bottom:76,right:16,width:56,height:56,borderRadius:'50%',background:T.amber,color:'#0d1117',fontSize:28,fontWeight:700,boxShadow:'0 4px 20px rgba(245,158,11,.4)',display:'flex',alignItems:'center',justifyContent:'center',zIndex:50}}>
+          +
+        </button>
+      )}
+    </div>
+  );
+}
+
+
+// ── Diagram Page ──────────────────────────────────────────────────────────────
+function DiagramPage({ cards, nodes, setNodes, edges, setEdges }) {
+  const characters = cards.filter(c=>c.colId==='character' && c.inDiagram);
+  const canvasRef = useRef(null);
+  const NODE_W = 120, NODE_H = 58;
+
+  const [connecting, setConnecting] = useState(null);
+  const [relPicker, setRelPicker]   = useState(null);
+  const [edgeModal, setEdgeModal]   = useState(null);
+
+  // Add newly-toggled characters that aren't in nodes yet
+  const charIds = characters.map(c=>c.id).join(',');
+  useEffect(() => {
+    setNodes(prev => {
+      const existing = new Set(prev.map(n=>n.id));
+      const result = prev.filter(n=>characters.some(c=>c.id===n.id));
+      characters.forEach((c,i) => {
+        if (!existing.has(c.id)) {
+          const a=(i/Math.max(characters.length,1))*Math.PI*2-Math.PI/2;
+          result.push({id:c.id, x:200+Math.cos(a)*160, y:260+Math.sin(a)*160});
+        }
+      });
+      return result;
+    });
+  }, [charIds]);
+
+  const touchDrag  = useRef(null);
+  const touchOff   = useRef({x:0,y:0});
+  const touchFrom  = useRef({x:0,y:0});
+  const touchMoved = useRef(false);
+  const THRESH = 8;
+
+  const getNode = id => nodes.find(n=>n.id===id);
+  const getChar = id => characters.find(c=>c.id===id);
+  const edgeMid = (f,t) => ({x:(f.x+t.x)/2, y:(f.y+t.y)/2});
+
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const onMove = e => {
+      if (!touchDrag.current) return;
+      const t = e.touches[0];
+      const dx = t.clientX-touchFrom.current.x, dy = t.clientY-touchFrom.current.y;
+      if (!touchMoved.current && Math.hypot(dx,dy) < THRESH) return;
+      touchMoved.current = true;
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      setNodes(prev=>prev.map(n=>n.id===touchDrag.current
+        ? {...n, x:t.clientX-rect.left-touchOff.current.x, y:t.clientY-rect.top-touchOff.current.y}
+        : n));
+    };
+    el.addEventListener('touchmove', onMove, {passive:false});
+    return () => el.removeEventListener('touchmove', onMove);
+  }, []);
+
+  const onNodeTouchStart = (e, id) => {
+    e.stopPropagation();
+    const t = e.touches[0];
+    const rect = canvasRef.current?.getBoundingClientRect();
+    const node = getNode(id);
+    if (!rect || !node) return;
+    touchDrag.current  = id;
+    touchMoved.current = false;
+    touchFrom.current  = {x:t.clientX, y:t.clientY};
+    touchOff.current   = {x:t.clientX-rect.left-node.x, y:t.clientY-rect.top-node.y};
+  };
+
+  const onNodeTouchEnd = (e, id) => {
+    e.stopPropagation();
+    const wasDrag = touchMoved.current;
+    touchDrag.current  = null;
+    touchMoved.current = false;
+    if (wasDrag) return;
+    if (!connecting)           { setConnecting(id); return; }
+    if (connecting === id)     { setConnecting(null); return; }
+    setRelPicker({fromId:connecting, toId:id});
+    setConnecting(null);
+  };
+
+  const addEdge = (fromId, toId, relType) => {
+    const rel = REL_TYPES.find(r=>r.id===relType) || REL_TYPES[0];
+    setEdges(p=>[...p, {id:_eid++, fromId, toId, label:rel.label, type:relType, color:rel.color}]);
+    setRelPicker(null);
+  };
+
+  const canvasW = Math.max(800, ...nodes.map(n=>n.x+80));
+  const canvasH = Math.max(600, ...nodes.map(n=>n.y+80));
+
+  if (characters.length === 0) {
+    return (
+      <div style={{flex:1,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',color:T.t2,padding:30}}>
+        <div style={{fontSize:40,opacity:.15,marginBottom:16}}>◎</div>
+        <div style={{fontFamily:"'Syne',sans-serif",fontSize:16,fontWeight:700,marginBottom:8}}>相関図に人物がいません</div>
+        <div style={{fontSize:13,textAlign:'center',lineHeight:1.7}}>
+          ボード → 人物タブ → カードの<br/>「相関図に追加」をタップ
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{flex:1,display:'flex',flexDirection:'column',overflow:'hidden'}}>
+      <div style={{padding:'10px 14px',borderBottom:`1px solid ${T.line}`,background:T.bg1,flexShrink:0}}>
+        {connecting
+          ? <div style={{fontSize:13,color:T.amber,display:'flex',alignItems:'center',gap:10,flexWrap:'wrap'}}>
+              「{getChar(connecting)?.text}」を選択中 — 次の人物をタップ
+              <button onClick={()=>setConnecting(null)} style={{...mbtn(T.t2),padding:'4px 10px',fontSize:12}}>取消</button>
+            </div>
+          : <div style={{fontSize:12,color:T.t2}}>タップ→タップで関係線を追加　·　長押しドラッグで移動</div>
+        }
+      </div>
+
+      <div ref={canvasRef}
+        style={{flex:1,overflow:'auto',position:'relative'}}
+        onTouchEnd={()=>{touchDrag.current=null;}}
+        onClick={()=>{setConnecting(null);setRelPicker(null);setEdgeModal(null);}}>
+
+        <svg style={{position:'absolute',left:0,top:0,width:canvasW,height:canvasH,pointerEvents:'none'}}>
+          <defs>
+            <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+              <path d="M 32 0 L 0 0 0 32" fill="none" stroke={T.line2} strokeWidth="0.5" opacity="0.4" />
+            </pattern>
+            {REL_TYPES.map(r => (
+              <marker key={r.id} id={`arr-${r.id}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill={r.color} opacity="0.85" />
+              </marker>
+            ))}
+          </defs>
+          <rect width={canvasW} height={canvasH} fill="url(#grid)" />
+          {edges.map(edge => {
+            const from=getNode(edge.fromId), to=getNode(edge.toId);
+            if (!from||!to) return null;
+            const dx=to.x-from.x, dy=to.y-from.y, len=Math.sqrt(dx*dx+dy*dy)||1;
+            return (
+              <line key={edge.id}
+                x1={from.x+(dx/len)*(NODE_W/2+2)} y1={from.y+(dy/len)*(NODE_H/2+2)}
+                x2={to.x-(dx/len)*(NODE_W/2+10)} y2={to.y-(dy/len)*(NODE_H/2+10)}
+                stroke={edge.color} strokeWidth="2.5" opacity="0.75"
+                markerEnd={`url(#arr-${edge.type})`} />
+            );
+          })}
+        </svg>
+
+        {edges.map(edge => {
+          const from=getNode(edge.fromId), to=getNode(edge.toId);
+          if (!from||!to) return null;
+          const mid=edgeMid(from,to);
+          return (
+            <div key={`lbl-${edge.id}`}
+              onClick={e=>{e.stopPropagation();setEdgeModal({edgeId:edge.id,label:edge.label});}}
+              style={{position:'absolute',left:mid.x,top:mid.y,transform:'translate(-50%,-50%)',background:edge.color+'25',border:`1px solid ${edge.color}55`,borderRadius:20,padding:'4px 12px',userSelect:'none',whiteSpace:'nowrap',minHeight:32,display:'flex',alignItems:'center'}}>
+              <span style={{fontSize:12,color:edge.color,fontWeight:600}}>{edge.label}</span>
+            </div>
+          );
+        })}
+
+        {nodes.map(node => {
+          const char = getChar(node.id);
+          if (!char) return null;
+          const isConn   = connecting===node.id;
+          const isTarget = connecting && connecting!==node.id;
+          return (
+            <div key={node.id}
+              onTouchStart={e=>onNodeTouchStart(e,node.id)}
+              onTouchEnd={e=>onNodeTouchEnd(e,node.id)}
+              onClick={e=>e.stopPropagation()}
+              style={{position:'absolute',left:node.x-NODE_W/2,top:node.y-NODE_H/2,width:NODE_W,height:NODE_H,
+                background:isConn?T.amber+'22':T.bg2,
+                border:`2px solid ${isConn?T.amber:isTarget?'#60a5fa88':T.line}`,
+                borderRadius:12,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',
+                padding:'8px 10px',boxShadow:isConn?`0 0 0 4px ${T.amber}33`:'0 4px 16px rgba(0,0,0,.5)',
+                userSelect:'none',overflow:'hidden',touchAction:'none'}}>
+              {char.image && (
+                <div style={{position:'absolute',inset:0,borderRadius:10,overflow:'hidden'}}>
+                  <img src={char.image} alt="" style={{width:'100%',height:'100%',objectFit:'cover',objectPosition:'top',opacity:.25}} />
+                </div>
+              )}
+              <div style={{position:'relative',textAlign:'center'}}>
+                <div style={{width:8,height:8,borderRadius:'50%',background:'#60a5fa',margin:'0 auto 4px'}} />
+                <div style={{fontFamily:"'Syne',sans-serif",fontSize:13,fontWeight:700,color:T.t0,lineHeight:1.2}}>{char.text}</div>
+                {char.detail && <div style={{fontSize:10,color:T.t2,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',maxWidth:100,marginTop:2}}>{char.detail}</div>}
+              </div>
+            </div>
+          );
+        })}
+
+        <div style={{width:canvasW,height:canvasH,pointerEvents:'none'}} />
+      </div>
+
+      {relPicker && (
+        <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,.6)',zIndex:300,display:'flex',alignItems:'flex-end'}}
+          onClick={()=>setRelPicker(null)}>
+          <div className="slide-up" onClick={e=>e.stopPropagation()}
+            style={{width:'100%',background:T.bg2,borderRadius:'16px 16px 0 0',padding:'16px 16px 40px',border:`1px solid ${T.line}`}}>
+            <div style={{fontFamily:"'Syne',sans-serif",fontSize:14,fontWeight:700,color:T.t1,marginBottom:14,textAlign:'center'}}>関係の種類を選択</div>
+            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}>
+              {REL_TYPES.map(r => (
+                <button key={r.id} onClick={()=>addEdge(relPicker.fromId,relPicker.toId,r.id)}
+                  style={{background:`${r.color}14`,border:`1px solid ${r.color}44`,color:r.color,borderRadius:10,padding:12,fontSize:14,fontWeight:600,display:'flex',alignItems:'center',justifyContent:'center',gap:8}}>
+                  <div style={{width:20,height:2,background:r.color,borderRadius:1}} />
+                  {r.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {edgeModal && <EdgeEdit edgeModal={edgeModal} edges={edges}
+        onSave={(id,label)=>{setEdges(p=>p.map(e=>e.id===id?{...e,label}:e));setEdgeModal(null);}}
+        onDelete={id=>{setEdges(p=>p.filter(e=>e.id!==id));setEdgeModal(null);}}
+        onClose={()=>setEdgeModal(null)} />}
+    </div>
+  );
+}
+
+function EdgeEdit({ edgeModal, edges, onSave, onDelete, onClose }) {
+  const edge = edges.find(e=>e.id===edgeModal.edgeId);
+  const [label, setLabel] = useState(edgeModal.label||'');
+  if (!edge) return null;
+  const rel = REL_TYPES.find(r=>r.id===edge.type);
+  return (
+    <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,.6)',zIndex:300,display:'flex',alignItems:'flex-end'}} onClick={onClose}>
+      <div className="slide-up" onClick={e=>e.stopPropagation()}
+        style={{width:'100%',background:T.bg2,borderRadius:'16px 16px 0 0',padding:'20px 16px 40px',border:`1px solid ${rel?.color||T.line}55`}}>
+        <div style={{fontFamily:"'Syne',sans-serif",fontSize:14,fontWeight:700,color:rel?.color||T.t1,marginBottom:12}}>関係線を編集</div>
+        <input value={label} onChange={e=>setLabel(e.target.value)} autoFocus
+          style={{width:'100%',background:T.bg0,border:`1px solid ${T.line}`,borderRadius:8,color:T.t0,fontSize:15,padding:'10px 14px',marginBottom:14}}
+          onKeyDown={e=>e.key==='Enter'&&onSave(edge.id,label)} />
+        <div style={{display:'flex',gap:10}}>
+          <button onClick={()=>{onDelete(edge.id);onClose();}}
+            style={{flex:1,background:'transparent',border:'1px solid #f8717133',color:'#f87171',borderRadius:10,padding:12,fontSize:14,fontWeight:600}}>削除</button>
+          <button onClick={()=>onSave(edge.id,label)}
+            style={{flex:2,background:T.amber,color:'#0d1117',borderRadius:10,padding:12,fontSize:14,fontWeight:700}}>保存</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── AI Panel ──────────────────────────────────────────────────────────────────
+const AI_SYSTEM = `あなたは小説創作のプロフェッショナルなコーチです。ユーザーは忙しい社会人で、趣味として小説を書き始めました。
+会話は日本語で。フレンドリーかつ的確に、要点を絞って回答してください。
+カードを提案するときは返答の末尾に必ず以下を含めてください：
+<<CARDS>>
+[{"colId":"character","text":"名前/役割","detail":"説明"}]
+<</CARDS>>
+colIdはcharacter/event/setting/theme/noteのいずれか。不要なら省いてください。`;
+
+function AIPanel({ cards, title, onAddCards, onClose }) {
+  const [msgs, setMsgs] = useState([{role:'ai',text:`「${title}」の創作をサポートします。\nキャラクター深掘り、プロット相談、世界観など何でも。`}]);
+  const [input, setInput] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [apiKey, setApiKey] = useState(()=>{ try{return localStorage.getItem('plotterKey')||'';}catch{return '';} });
+  const [showKey, setShowKey] = useState(false);
+  const [keyInput, setKeyInput] = useState('');
+  const bottomRef = useRef(null);
+
+  useEffect(()=>bottomRef.current?.scrollIntoView({behavior:'smooth'}),[msgs]);
+
+  const saveKey = () => {
+    try{localStorage.setItem('plotterKey',keyInput);}catch{}
+    setApiKey(keyInput); setShowKey(false);
+  };
+
+  const send = async () => {
+    const t = input.trim();
+    if (!t || loading) return;
+    if (!apiKey) { setShowKey(true); return; }
+    setInput('');
+    const next = [...msgs,{role:'user',text:t}];
+    setMsgs(next); setLoading(true);
+    const apiMsgs = [
+      {role:'user',content:ctxSummary(cards,title)},
+      {role:'assistant',content:'了解。'},
+      ...next.map(m=>({role:m.role==='user'?'user':'assistant',content:m.text}))
+    ].slice(-20);
+    try {
+      const res = await fetch('https://api.anthropic.com/v1/messages',{
+        method:'POST',
+        headers:{
+          'Content-Type':'application/json',
+          'x-api-key':apiKey,
+          'anthropic-version':'2023-06-01',
+          'anthropic-dangerous-direct-browser-access':'true'
+        },
+        body:JSON.stringify({model:'claude-opus-4-5',max_tokens:1000,system:AI_SYSTEM,messages:apiMsgs})
+      });
+      const data = await res.json();
+      if (data.error) throw new Error(data.error.message);
+      const {clean,cards:sc} = parseAI(data.content?.[0]?.text||'エラー');
+      setMsgs(p=>[...p,{role:'ai',text:clean,suggested:sc}]);
+    } catch(e) {
+      setMsgs(p=>[...p,{role:'ai',text:`エラー: ${e.message}\n\nAPIキーとインターネット接続を確認してください。`}]);
+    }
+    setLoading(false);
+  };
+
+  const QUICK = ['キャラを深掘りして','次の展開を提案','対立構造を考えて','世界観を広げて'];
+
+  return (
+    <div style={{position:'fixed',inset:0,background:'rgba(0,0,0,.7)',zIndex:200,display:'flex',flexDirection:'column',justifyContent:'flex-end'}}
+      onClick={onClose}>
+      <div className="slide-up" onClick={e=>e.stopPropagation()}
+        style={{background:T.bg1,borderRadius:'16px 16px 0 0',maxHeight:'88dvh',display:'flex',flexDirection:'column',border:`1px solid ${T.line}`}}>
+
+        {/* Header */}
+        <div style={{padding:'14px 16px 12px',borderBottom:`1px solid ${T.line}`,display:'flex',justifyContent:'space-between',alignItems:'center',flexShrink:0}}>
+          <div>
+            <div style={{fontFamily:"'Syne',sans-serif",fontSize:15,fontWeight:700,color:T.t0}}>AI サポート</div>
+            <div style={{fontSize:11,color:T.t2}}>Claude · 創作コーチ</div>
+          </div>
+          <div style={{display:'flex',gap:8}}>
+            <button onClick={()=>{setKeyInput(apiKey);setShowKey(v=>!v);}}
+              style={{background:apiKey?'#34d39914':'#f59e0b14',border:`1px solid ${apiKey?'#34d39944':'#f59e0b44'}`,color:apiKey?'#34d399':T.amber,borderRadius:6,padding:'6px 12px',fontSize:12,fontWeight:600}}>
+              {apiKey?'🔑 設定済':'🔑 キー設定'}
+            </button>
+            <button onClick={onClose} style={{background:T.bg2,border:`1px solid ${T.line}`,color:T.t2,borderRadius:6,padding:'6px 12px',fontSize:14}}>✕</button>
+          </div>
+        </div>
+
+        {/* API key input */}
+        {showKey && (
+          <div style={{padding:'12px 16px',borderBottom:`1px solid ${T.line}`,background:T.bg0,flexShrink:0}}>
+            <div style={{fontSize:12,color:T.t1,marginBottom:8}}>
+              Anthropic APIキー <span style={{color:T.t2}}>（ console.anthropic.com で取得）</span>
+            </div>
+            <input type="password" value={keyInput} onChange={e=>setKeyInput(e.target.value)} placeholder="sk-ant-..."
+              style={{width:'100%',background:T.bg2,border:`1px solid ${T.line}`,borderRadius:8,color:T.t0,fontSize:14,padding:'10px 12px',marginBottom:10}} />
+            <div style={{display:'flex',gap:8}}>
+              <button onClick={()=>setShowKey(false)} style={mbtn(T.t2)}>取消</button>
+              <button onClick={saveKey} style={mbtn(T.amber,true)}>保存</button>
+            </div>
+          </div>
+        )}
+
+        {/* Messages */}
+        <div style={{flex:1,overflowY:'auto',padding:'14px 14px 8px'}}>
+          {msgs.map((m,i) => (
+            <div key={i} style={{marginBottom:14}}>
+              <div style={{background:m.role==='user'?T.bg3:T.bg0,border:`1px solid ${m.role==='user'?T.line:T.line2}`,borderRadius:m.role==='user'?'12px 12px 3px 12px':'3px 12px 12px 12px',padding:'10px 14px',marginLeft:m.role==='user'?32:0,marginRight:m.role==='user'?0:32}}>
+                {m.role==='ai' && <div style={{fontSize:10,color:T.amber,fontWeight:700,letterSpacing:1,textTransform:'uppercase',marginBottom:5}}>Claude</div>}
+                <div style={{fontSize:14,color:T.t0,lineHeight:1.7,whiteSpace:'pre-wrap'}}>{m.text}</div>
+              </div>
+              {m.suggested?.length>0 && (
+                <div style={{marginTop:8,marginRight:32}}>
+                  <div style={{fontSize:11,color:'#34d399',fontWeight:600,marginBottom:6}}>カード提案</div>
+                  {m.suggested.map((sc,si) => {
+                    const col = COLS.find(c=>c.id===sc.colId);
+                    return (
+                      <div key={si} style={{background:T.bg0,border:`1px solid ${col?.color||'#34d399'}22`,borderLeft:`2px solid ${col?.color||'#34d399'}`,borderRadius:6,padding:'8px 10px',marginBottom:5,display:'flex',justifyContent:'space-between',alignItems:'flex-start',gap:8}}>
+                        <div style={{flex:1,minWidth:0}}>
+                          <div style={{fontSize:10,color:col?.color,fontWeight:700,textTransform:'uppercase',letterSpacing:.8,marginBottom:2}}>{col?.label}</div>
+                          <div style={{fontSize:13,color:T.t0,lineHeight:1.4}}>{sc.text}</div>
+                          {sc.detail && <div style={{fontSize:11,color:T.t2,marginTop:2}}>{sc.detail}</div>}
+                        </div>
+                        <button onClick={()=>onAddCards([sc])}
+                          style={{background:col?.color+'18',border:`1px solid ${col?.color}33`,color:col?.color,borderRadius:6,padding:'5px 10px',fontSize:12,fontWeight:600,whiteSpace:'nowrap',flexShrink:0}}>+追加</button>
+                      </div>
+                    );
+                  })}
+                  <button onClick={()=>onAddCards(m.suggested)}
+                    style={{width:'100%',background:'#34d39912',border:'1px solid #34d39930',color:'#34d399',borderRadius:8,padding:8,fontSize:13,fontWeight:600}}>すべて追加</button>
+                </div>
+              )}
+            </div>
+          ))}
+          {loading && (
+            <div style={{display:'flex',gap:5,padding:'4px 0 14px'}}>
+              {[0,.2,.4].map((d,i)=>
+                <div key={i} style={{width:6,height:6,borderRadius:'50%',background:T.amber,animation:`pulse 1.2s ${d}s ease-in-out infinite`}} />
+              )}
+            </div>
+          )}
+          <div ref={bottomRef} />
+        </div>
+
+        {/* Quick prompts */}
+        <div style={{padding:'8px 14px 6px',borderTop:`1px solid ${T.line2}`,flexShrink:0}}>
+          <div style={{display:'flex',flexWrap:'wrap',gap:6}}>
+            {QUICK.map(q =>
+              <button key={q} onClick={()=>setInput(q)}
+                style={{background:T.bg0,border:`1px solid ${T.line}`,color:T.t1,borderRadius:20,padding:'5px 12px',fontSize:12}}>
+                {q}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Input */}
+        <div style={{padding:'8px 14px 24px',flexShrink:0}}>
+          <div style={{background:T.bg0,border:`1px solid ${T.line}`,borderRadius:10,padding:'8px 10px',display:'flex',gap:8,alignItems:'flex-end'}}>
+            <textarea value={input} onChange={e=>setInput(e.target.value)} rows={2}
+              placeholder={apiKey?'相談する… (Enter で送信)':'まずAPIキーを設定してください'}
+              onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}}}
+              style={{flex:1,background:'transparent',border:'none',color:T.t0,fontSize:14,resize:'none',lineHeight:1.5}} />
+            <button onClick={send} disabled={loading||!input.trim()}
+              style={{background:loading||!input.trim()?T.bg2:T.amber,color:loading||!input.trim()?T.t2:'#0d1117',borderRadius:8,padding:'9px 14px',fontSize:16,fontWeight:700,transition:'all .15s',flexShrink:0}}>▸</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
+// ── Persistence helpers ───────────────────────────────────────────────────────
+const SAVE_KEY = 'plotter_v1';
+
+function loadSave() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch { return null; }
+}
+
+function writeSave(data) {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch {}
+}
+
+// ── App ───────────────────────────────────────────────────────────────────────
+function App() {
+  // Load saved state once on mount
+  const saved = loadSave();
+
+  const [cards,   setCards]   = useState(saved?.cards   ?? INIT_CARDS);
+  const [title,   setTitle]   = useState(saved?.title   ?? '無題の物語');
+  const [nodes,   setNodes]   = useState(saved?.nodes   ?? []);
+  const [edges,   setEdges]   = useState(saved?.edges   ?? []);
+  const [page,    setPage]    = useState('board');
+  const [showAI,  setShowAI]  = useState(false);
+  const [edTitle, setEdTitle] = useState(false);
+  const [saveMsg, setSaveMsg] = useState('');  // toast text
+  const saveTimer = useRef(null);
+
+  // Auto-save whenever data changes (debounced 800ms)
+  useEffect(() => {
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      writeSave({ cards, title, nodes, edges });
+      setSaveMsg('保存しました');
+      setTimeout(() => setSaveMsg(''), 1800);
+    }, 800);
+    return () => clearTimeout(saveTimer.current);
+  }, [cards, title, nodes, edges]);
+
+  const addSub     = (cid,cat,t,d) => setCards(p=>p.map(c=>c.id===cid?{...c,subCards:[...(c.subCards||[]),{id:_sid++,catId:cat,text:t,detail:d}]}:c));
+  const saveSub    = (cid,sid,t,d) => setCards(p=>p.map(c=>c.id===cid?{...c,subCards:c.subCards.map(s=>s.id===sid?{...s,text:t,detail:d}:s)}:c));
+  const deleteSub  = (cid,sid)     => setCards(p=>p.map(c=>c.id===cid?{...c,subCards:c.subCards.filter(s=>s.id!==sid)}:c));
+  const setCardImg = (id,img)      => setCards(p=>p.map(c=>c.id===id?{...c,image:img}:c));
+  const toggleDiag = id            => setCards(p=>p.map(c=>c.id===id?{...c,inDiagram:!c.inDiagram}:c));
+  const addAICards = scs           => setCards(p=>[...p,...scs.map(sc=>({id:_id++,colId:sc.colId,text:sc.text,detail:sc.detail||'',subCards:[],image:null,inDiagram:false,_suggested:true}))]);
+
+  const resetAll = () => {
+    if (!window.confirm('すべてのデータをリセットしますか？\nこの操作は取り消せません。')) return;
+    try { localStorage.removeItem(SAVE_KEY); } catch {}
+    setCards(INIT_CARDS); setTitle('無題の物語'); setNodes([]); setEdges([]);
+  };
+
+  const charInDiagram = cards.filter(c=>c.colId==='character'&&c.inDiagram).length;
+  const TABS = [
+    {id:'board',  label:'ボード', icon:'▦'},
+    {id:'diagram',label:'相関図', icon:'◎', badge:charInDiagram},
+    {id:'ai',     label:'AI',     icon:'✦'},
+  ];
+
+  return (
+    <div style={{height:'100dvh',background:T.bg0,color:T.t0,display:'flex',flexDirection:'column',overflow:'hidden'}}>
+      {/* Header */}
+      <header style={{height:52,background:T.bg1,borderBottom:`1px solid ${T.line}`,display:'flex',alignItems:'center',padding:'0 16px',gap:12,flexShrink:0}}>
+        <div style={{width:28,height:28,background:T.amber,borderRadius:7,display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>
+          <span style={{fontFamily:"'Syne',sans-serif",fontSize:13,fontWeight:800,color:'#0d1117'}}>P</span>
+        </div>
+        <div style={{flex:1,minWidth:0}}>
+          {edTitle ? (
+            <input value={title} onChange={e=>setTitle(e.target.value)}
+              onBlur={()=>setEdTitle(false)} onKeyDown={e=>e.key==='Enter'&&setEdTitle(false)} autoFocus
+              style={{width:'100%',background:'transparent',border:'none',borderBottom:`1px solid ${T.amber}`,color:T.t0,fontFamily:"'Syne',sans-serif",fontSize:16,fontWeight:700}} />
+          ) : (
+            <button onClick={()=>setEdTitle(true)}
+              style={{background:'transparent',color:T.t0,fontFamily:"'Syne',sans-serif",fontSize:16,fontWeight:700,padding:0,textAlign:'left',width:'100%',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>
+              {title}
+            </button>
+          )}
+        </div>
+        {/* Save status + reset */}
+        <div style={{display:'flex',alignItems:'center',gap:8,flexShrink:0}}>
+          {saveMsg
+            ? <span style={{fontSize:11,color:'#34d399',fontFamily:"'DM Sans',sans-serif",fontWeight:600,whiteSpace:'nowrap'}}>✓ {saveMsg}</span>
+            : <span style={{fontSize:11,color:T.t2,fontFamily:"'DM Sans',sans-serif"}}>{cards.length}枚</span>
+          }
+          <button onClick={resetAll}
+            style={{background:'transparent',border:`1px solid ${T.line}`,color:T.t2,borderRadius:6,padding:'4px 8px',fontSize:11}}>
+            リセット
+          </button>
+        </div>
+      </header>
+
+      {/* Content */}
+      <div style={{flex:1,overflow:'hidden',display:'flex',flexDirection:'column'}}>
+        {page==='board'   && <BoardPage cards={cards} setCards={setCards} onAddSub={addSub} onSaveSub={saveSub} onDeleteSub={deleteSub} onSetImage={setCardImg} onToggleDiagram={toggleDiag} />}
+        {page==='diagram' && <DiagramPage cards={cards} nodes={nodes} setNodes={setNodes} edges={edges} setEdges={setEdges} />}
+      </div>
+
+      {/* Bottom Nav */}
+      <nav style={{height:60,background:T.bg1,borderTop:`1px solid ${T.line}`,display:'flex',alignItems:'stretch',flexShrink:0}}>
+        {TABS.map(tab => {
+          const active = page===tab.id || (tab.id==='ai'&&showAI);
+          return (
+            <button key={tab.id}
+              onClick={()=>{if(tab.id==='ai'){setShowAI(true);}else{setPage(tab.id);setShowAI(false);}}}
+              style={{flex:1,background:'transparent',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:3,position:'relative'}}>
+              {tab.badge>0 && <div style={{position:'absolute',top:8,right:'calc(50% - 16px)',background:T.amber,color:'#0d1117',borderRadius:8,fontSize:10,fontWeight:700,padding:'1px 5px'}}>{tab.badge}</div>}
+              <span style={{fontSize:18,color:active?T.amber:T.t2,transition:'color .15s'}}>{tab.icon}</span>
+              <span style={{fontSize:11,color:active?T.amber:T.t2,fontWeight:active?700:400,transition:'color .15s'}}>{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {showAI && <AIPanel cards={cards} title={title} onAddCards={addAICards} onClose={()=>setShowAI(false)} />}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+<script>
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("sw.js")
+        .catch(e => console.log("SW:", e));
+    });
+  }
+</script>
+</body>
+</html>
